@@ -115,7 +115,21 @@ public class ChatHeader extends HBox {
                 () -> state.username() + " ↔ " + state.peerDisplayProperty().get(),
                 state.peerDisplayProperty()));
 
-        getChildren().addAll(title, reconnect, spacer, knowledge, meta);
+        Button documents = new Button("工作区文档");
+        documents.getStyleClass().add("header-button");
+        if (controller.offlineMode()) {
+            documents.visibleProperty().bind(controller.kelsyEnabledProperty());
+        } else {
+            documents.setVisible(false);
+        }
+        documents.managedProperty().bind(documents.visibleProperty());
+        documents.setOnAction(event -> {
+            var store = controller.knowledgeStore();
+            if (store != null) {
+                new com.mordor.kelly.kelsy.ui.WorkspaceDocumentsDialog(getScene().getWindow(), store.workspace()).show();
+            }
+        });
+        getChildren().addAll(title, reconnect, spacer, knowledge, documents, meta);
 
         // 字体设置按钮（使用 ikonli 图标库）
         FontIcon fontButton = new FontIcon(MaterialDesignF.FORMAT_FONT);

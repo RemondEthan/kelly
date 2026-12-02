@@ -103,9 +103,28 @@ public class ChatPane extends StackPane {
                         ? controller.avatarOfSecretary()
                         : controller.avatarOf(name));
 
+        input.setDocumentSender(controller::sendDocument);
+        controller.setOnIntakeTarget(input::showCardTarget);
+
         // 聊天区域：消息列表居中
         chat = new BorderPane();
         chat.setCenter(new MessageListView(controller));
+        var candidates = new javafx.scene.layout.VBox(4);
+        chat.setBottom(candidates);
+        controller.setOnDocumentCandidates(batch -> {
+            candidates.getChildren().clear();
+            if (batch == null || batch.candidates().isEmpty()) {
+                return;
+            }
+            for (var candidate : batch.candidates()) {
+                var button = new javafx.scene.control.Button("使用 " + candidate.name());
+                button.setOnAction(event -> controller.confirmDocument(batch, candidate));
+                var reason = new javafx.scene.control.Label(candidate.importedAt() + " · " +
+                        String.join("  ", candidate.matches().stream().limit(3).toList()));
+                reason.setWrapText(true);
+                candidates.getChildren().add(new javafx.scene.layout.HBox(8, button, reason));
+            }
+        });
 
         // 组装 BorderPane 的各个区域
         header = new ChatHeader(state, controller, this, fontService);

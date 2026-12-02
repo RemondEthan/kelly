@@ -32,8 +32,20 @@ public record Message(
         MessageKind kind,
         String mediaId,
         String previewRel,
-        String originalRel
+        String originalRel,
+        DocumentAttachment document
 ) {
+    public record DocumentAttachment(java.util.UUID documentId, String sha256, String question) {}
+
+    public Message(String id, Sender sender, String content, LocalDateTime timestamp, String from,
+                   MessageKind kind, String mediaId, String previewRel, String originalRel) {
+        this(id, sender, content, timestamp, from, kind, mediaId, previewRel, originalRel, null);
+    }
+
+    public static Message document(String id, String content, LocalDateTime timestamp, String from, DocumentAttachment attachment) {
+        return new Message(id, Sender.SELF, content, timestamp, from, MessageKind.TEXT, "", "", "", attachment);
+    }
+
     /**
      * 简化构造函数，用于创建文本消息。
      * 自动将 from 设为空字符串，kind 设为 TEXT，mediaId/previewRel/originalRel 设为空字符串。

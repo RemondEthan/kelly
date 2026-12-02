@@ -47,6 +47,11 @@ public final class HistoryCodec {
                     .append(",\"previewRel\":").append(Protocol.quote(nullToEmpty(message.previewRel())))
                     .append(",\"originalRel\":").append(Protocol.quote(nullToEmpty(message.originalRel())));
         }
+        if (message.document() != null) {
+            sb.append(",\"documentId\":").append(Protocol.quote(message.document().documentId().toString()))
+                    .append(",\"documentHash\":").append(Protocol.quote(message.document().sha256()))
+                    .append(",\"documentQuestion\":").append(Protocol.quote(message.document().question()));
+        }
         sb.append("}");
         return sb.toString();
     }
@@ -84,6 +89,13 @@ public final class HistoryCodec {
                         nullToEmpty(Protocol.stringField(json, "mediaId")),
                         nullToEmpty(Protocol.stringField(json, "previewRel")),
                         nullToEmpty(Protocol.stringField(json, "originalRel")));
+            }
+            String documentId = Protocol.stringField(json, "documentId");
+            String documentHash = Protocol.stringField(json, "documentHash");
+            if (documentId != null && documentHash != null && Sender.SELF.name().equals(sender)) {
+                return Message.document(id, content, LocalDateTime.parse(timestamp), from == null ? "" : from,
+                        new Message.DocumentAttachment(java.util.UUID.fromString(documentId), documentHash,
+                                nullToEmpty(Protocol.stringField(json, "documentQuestion"))));
             }
             return new Message(
                     id,

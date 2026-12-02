@@ -21,7 +21,7 @@ import javafx.animation.PauseTransition;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
 import javafx.geometry.Pos;
-import javafx.scene.control.Alert;
+import javafx.stage.FileChooser;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.TextField;
@@ -90,6 +90,27 @@ public class InputBar extends VBox {
     /** 当前图片草稿，null 表示无草稿 */
     private ImageDraft draft;
 
+    private Path attachment;
+    private boolean importing;
+    private final Label attachmentName = new Label();
+    private final HBox attachmentRow = new HBox(8);
+    private final Button attach = new Button();
+    private final Label cardTarget = new Label();
+    private BiFunction<Path, String, java.util.concurrent.CompletionStage<ChatController.SendResult>> documentSender;
+
+    void setDocumentSender(BiFunction<Path, String, java.util.concurrent.CompletionStage<ChatController.SendResult>> sender) {
+        documentSender = sender;
+    }
+
+    void showCardTarget(String name) {
+        cardTarget.setText(name == null ? "" : "正在补充 " + name);
+        cardTarget.setVisible(name != null);
+        cardTarget.setManaged(name != null);
+        if (name != null) {
+            textField.requestFocus();
+        }
+    }
+
     /** 表情选择弹窗 */
     private final EmojiPopover emojiPopover;
     /** 秘书昵称供应器（用于 @提及检测） */
@@ -136,10 +157,15 @@ public class InputBar extends VBox {
         draftRow.getChildren().addAll(draftThumb, draftHint, clearDraft);
         hideDraft();
 
-        Button attach = new Button();
+        Button removeAttachment = new Button("移除");
+        removeAttachment.setOnAction(event -> setAttachment(null));
+        attachmentRow.getChildren().addAll(attachmentName, removeAttachment);
+        attachmentRow.setVisible(false);
+        attachmentRow.setManaged(false);
+        showCardTarget(null);
         attach.getStyleClass().add("attach-button");
         attach.setGraphic(new FontIcon(MaterialDesignP.PAPERCLIP));
-        attach.setOnAction(e -> showAttachStub());
+        attach.setOnAction(e -> chooseAttachment());
 
         sendBtn = new Button();
         sendBtn.getStyleClass().add("send-button");
@@ -170,9 +196,13 @@ public class InputBar extends VBox {
                 return;
             }
             if (e.getCode() == KeyCode.V && e.isShortcutDown()) {
-                if (tryPasteImage()) {
+                if (!importing && tryPasteImage()) {
                     e.consume();
                 }
+            }
+            if (!importing && e.getCode() == KeyCode.ESCAPE && attachment != null) {
+                setAttachment(null);
+                e.consume();
             }
             if (e.getCode() == KeyCode.ESCAPE && draft != null) {
                 setDraft(null);
@@ -196,11 +226,40 @@ public class InputBar extends VBox {
         HBox editor = new HBox(6);
         editor.setAlignment(Pos.CENTER_LEFT);
         editor.getChildren().addAll(attach, textField, emoji, sendBtn, hint);
-        getChildren().addAll(draftRow, editor);
+        getChildren().addAll(draftRow, attachmentRow, cardTarget, editor);
     }
 
     private void send(Function<String, ChatController.SendResult> onSend,
                       Function<ImageDraft, ChatController.SendResult> onSendImage) {
+        if (importing) {
+            return;
+        }
+        if (attachment != null && documentSender != null) {
+            importing = true;
+            attach.setDisable(true);
+            attachmentRow.setDisable(true);
+            textField.setEditable(false);
+            refreshSendEnabled();
+            String submittedText = textField.getText();
+            documentSender.apply(attachment, submittedText).whenComplete((result, error) ->
+                    javafx.application.Platform.runLater(() -> {
+                        importing = false;
+                        attach.setDisable(false);
+                        attachmentRow.setDisable(false);
+                        textField.setEditable(true);
+                        if (error == null && result.accepted()) {
+                            setAttachment(null);
+                            if (submittedText.equals(textField.getText())) {
+                                clear();
+                            }
+                            mentionPopover.hide();
+                        } else {
+                            showHint(error == null ? result : ChatController.SendResult.reject("导入失败，请重试"));
+                        }
+                        refreshSendEnabled();
+                    }));
+            return;
+        }
         if (draft != null) {
             ImageDraft payload = new ImageDraft(draft.bytes(), draft.mime(), textField.getText());
             ChatController.SendResult result = onSendImage.apply(payload);
@@ -269,6 +328,9 @@ public class InputBar extends VBox {
     }
 
     private void setDraft(ImageDraft next) {
+        if (next != null) {
+            setAttachment(null);
+        }
         this.draft = next;
         if (next == null) {
             hideDraft();
@@ -288,7 +350,7 @@ public class InputBar extends VBox {
 
     private void refreshSendEnabled() {
         String n = textField.getText();
-        sendBtn.setDisable(draft == null && (n == null || n.isBlank()));
+        sendBtn.setDisable(importing || (attachment == null && draft == null && (n == null || n.isBlank())));
     }
 
     /**
@@ -358,12 +420,25 @@ public class InputBar extends VBox {
         textField.requestFocus();
     }
 
-    private void showAttachStub() {
-        Alert alert = new Alert(Alert.AlertType.INFORMATION);
-        alert.setTitle("提示");
-        alert.setHeaderText(null);
-        alert.setContentText("文件传输未实现（demo 模式）");
-        alert.showAndWait();
+    private void chooseAttachment() {
+        var chooser = new FileChooser();
+        chooser.setTitle("选择附件");
+        chooser.getExtensionFilters().addAll(new FileChooser.ExtensionFilter("Excel 工作簿", "*.xlsx", "*.XLSX"),
+                new FileChooser.ExtensionFilter("所有文件", "*"));
+        File selected = chooser.showOpenDialog(getScene().getWindow());
+        if (selected != null) {
+            setDraft(null);
+            setAttachment(selected.toPath());
+            textField.requestFocus();
+        }
+    }
+
+    private void setAttachment(Path path) {
+        attachment = path;
+        attachmentName.setText(path == null ? "" : path.getFileName().toString());
+        attachmentRow.setVisible(path != null);
+        attachmentRow.setManaged(path != null);
+        refreshSendEnabled();
     }
 
     public String getText() {

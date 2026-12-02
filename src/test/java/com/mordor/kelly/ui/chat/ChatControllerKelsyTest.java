@@ -54,6 +54,87 @@ class ChatControllerKelsyTest {
     }
 
     @Test
+    void routesAttachmentOnlyToMentionedPersonalKelsyAndPersistsItsVersion() throws Exception {
+        var peer = new ArrayList<String>();
+        var asked = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        var controller = controller(peer, asked, true, true, true, (text, reply) -> reply.onComplete());
+        controller.enableKelsy("", "Ada");
+        Path path = tmp.resolve("report.xlsx");
+        try (var workbook = new org.apache.poi.xssf.usermodel.XSSFWorkbook(); var out = Files.newOutputStream(path)) {
+            var sheet = workbook.createSheet("回款");
+            sheet.createRow(0).createCell(0).setCellValue("金额");
+            sheet.createRow(1).createCell(0).setCellValue(42);
+            workbook.write(out);
+        }
+        assertFalse(controller.sendDocument(path, "给对方").toCompletableFuture().get(5, TimeUnit.SECONDS).accepted());
+        assertTrue(controller.workspaceDocuments().list().isEmpty());
+        assertTrue(peer.isEmpty());
+        assertTrue(controller.sendDocument(path, "@Ada").toCompletableFuture().get(5, TimeUnit.SECONDS).accepted());
+        assertTrue(asked.isEmpty());
+        var message = controller.getMessages().stream().filter(m -> m.document() != null).findFirst().orElseThrow();
+        var restored = com.mordor.kelly.service.HistoryCodec.decode(com.mordor.kelly.service.HistoryCodec.encode(message));
+        assertEquals(message.document(), restored.document());
+        var intake = controller.documentIntake(message.id());
+        var update = java.util.Map.of("topic", "华东到账", "aliases", "月结对账");
+        var store = controller.workspaceDocuments();
+        var card = store.card(message.document().documentId());
+        store.updateCard(card.documentId(), card.revision(), java.util.Map.of("scope", "华东直营"));
+        controller.saveIntake(intake, update);
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (intake.proposed.get().isEmpty() && System.nanoTime() < until) {
+            drainFx();
+            Thread.sleep(25);
+        }
+        assertEquals(update, intake.proposed.get());
+        assertEquals("华东直营", intake.card.get().field("scope"));
+        assertEquals(card.field("topic"), store.card(card.documentId()).field("topic"));
+        controller.saveIntake(intake, intake.proposed.get());
+        until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (store.card(card.documentId()).revision() == 2 && System.nanoTime() < until) {
+            drainFx();
+            Thread.sleep(25);
+        }
+        assertEquals("华东到账", controller.workspaceDocuments().card(message.document().documentId()).field("topic"));
+        assertEquals(message.document().documentId(), new com.mordor.kelly.kelsy.document.DocumentSearch(
+                controller.workspaceDocuments()).search("月结对账").getFirst().card().documentId());
+
+        Path invalid = Files.writeString(tmp.resolve("invalid.xlsx"), "invalid");
+        assertFalse(controller.sendDocument(invalid, "@Ada 算一下总额").toCompletableFuture().get(5, TimeUnit.SECONDS).accepted());
+        assertTrue(asked.isEmpty());
+        assertEquals(1, controller.workspaceDocuments().list().size());
+    }
+
+    @Test
+    void attachmentQuestionCanRetryWithoutImportingAgain() throws Exception {
+        var asked = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        var controller = controller(new ArrayList<>(), asked, true, true, true,
+                (text, reply) -> reply.onError(new IllegalStateException("test failure")));
+        Path path = tmp.resolve("retry.xlsx");
+        try (var workbook = new org.apache.poi.xssf.usermodel.XSSFWorkbook(); var out = Files.newOutputStream(path)) {
+            workbook.createSheet("回款").createRow(0).createCell(0).setCellValue("金额");
+            workbook.write(out);
+        }
+        assertTrue(controller.sendDocument(path, "@tars 统计金额").toCompletableFuture().get(5, TimeUnit.SECONDS).accepted());
+        var message = controller.getMessages().stream().filter(m -> m.document() != null).findFirst().orElseThrow();
+        var intake = controller.documentIntake(message.id());
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (!intake.retry.get() && System.nanoTime() < until) {
+            drainFx();
+            Thread.sleep(20);
+        }
+        assertTrue(intake.retry.get());
+        controller.askIntake(intake);
+        until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (asked.size() < 2 && System.nanoTime() < until) {
+            drainFx();
+            Thread.sleep(20);
+        }
+        assertEquals(2, asked.size());
+        assertTrue(asked.stream().allMatch(question -> question.contains("本轮已指定附件")));
+        assertEquals(1, controller.workspaceDocuments().list().size());
+    }
+
+    @Test
     void mentionDoesNotCallPeerWhenEnabled() throws Exception {
         List<String> peer = new ArrayList<>();
         List<String> asked = new ArrayList<>();

@@ -243,14 +243,37 @@ public class MessageListView extends ScrollPane {
     private Node newBubble(Message m) {
         // 助手消息使用专用的 AssistantBubble
         if (m.sender() == Sender.ASSISTANT) {
-            return newAssistantBubble(AssistantMessage.of(Sender.ASSISTANT, m.content()));
+            var bubble = newAssistantBubble(AssistantMessage.of(Sender.ASSISTANT, m.content()));
+            var sources = controller.documentSources(m.id());
+            if (sources.isEmpty()) {
+                return bubble;
+            }
+            var links = new javafx.scene.layout.FlowPane(6, 4);
+            links.setPadding(new Insets(0, 0, 2, 38));
+            for (var source : sources) {
+                var link = new javafx.scene.control.Hyperlink(source.sheet() + "!" + source.range());
+                link.setOnAction(event -> com.mordor.kelly.kelsy.ui.WorkbookSourceDialog.open(
+                        getScene().getWindow(), controller::workspaceDocuments, source));
+                links.getChildren().add(link);
+            }
+            return new VBox(bubble, links);
         }
         AppState s = controller.getState();
         String peer = (m.from() != null && !m.from().isBlank()) ? m.from() : s.peerName();
-        return new MessageBubble(m, s.username(), peer, controller.avatarOf(m.from()),
-                s.avatar(), bubbleMaxWidth(),
-                controller.mediaFile(m.previewRel()),
-                controller.mediaFile(m.originalRel()));
+        var bubble = new MessageBubble(m, s.username(), peer, controller.avatarOf(m.from()),
+                s.avatar(), bubbleMaxWidth(), controller.mediaFile(m.previewRel()), controller.mediaFile(m.originalRel()));
+        var intake = controller.documentIntake(m.id());
+        if (intake != null) {
+            return new VBox(bubble, new DocumentIntakeCard(controller, intake));
+        }
+        if (m.document() != null && controller.offlineMode()) {
+            var status = new javafx.scene.control.Label("正在加载文档资料…");
+            var row = new VBox(bubble, status);
+            controller.restoreDocumentIntake(m, restored ->
+                    row.getChildren().set(1, new DocumentIntakeCard(controller, restored)), status::setText);
+            return row;
+        }
+        return bubble;
     }
 
     /**

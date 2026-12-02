@@ -58,6 +58,15 @@ public interface AssistantService extends AutoCloseable {
      */
     void chat(String text, ReplyHandler handler);
 
+    default java.util.concurrent.CompletionStage<java.util.Map<String, String>> proposeDocumentDetails(String text) {
+        return java.util.concurrent.CompletableFuture.completedFuture(java.util.Map.of());
+    }
+
+    default void chat(String text, String conversation, String question,
+                      com.mordor.kelly.kelsy.document.DocumentSelection selection, ReplyHandler handler) {
+        chat(text, handler);
+    }
+
     /**
      * 关闭助手服务，释放 AgentScope 运行时资源。
      */
@@ -73,6 +82,10 @@ public interface AssistantService extends AutoCloseable {
      * <p>所有回调方法都在后台线程调用。
      */
     interface ReplyHandler {
+        default void onDocumentCandidates(com.mordor.kelly.kelsy.document.DocumentSelection.Batch batch) {}
+
+        default void onDocumentSource(com.mordor.kelly.kelsy.document.DocumentSelection.Source source) {}
+
 
         /**
          * 收到文本回复增量。

@@ -136,7 +136,11 @@ final class WorkspaceReadTool implements AgentTool {
     }
 
     private boolean internal(Path path) {
-        for (Path part : root.relativize(path)) {
+        Path relative = root.relativize(path);
+        if (relative.getNameCount() > 0 && relative.getName(0).toString().equalsIgnoreCase("agents")) {
+            return true;
+        }
+        for (Path part : relative) {
             if (part.toString().toLowerCase(Locale.ROOT).startsWith(".kelly-")) {
                 return true;
             }

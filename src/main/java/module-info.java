@@ -50,6 +50,9 @@ module com.mordor.kelly {
 
     // ─── 序列化 ──────────────────────────────────────────────
     requires com.fasterxml.jackson.databind;  // Jackson JSON：解析 kelsy 配置文件（providers.json 等）
+    requires org.apache.poi.poi;
+    requires org.apache.poi.ooxml;
+    requires org.apache.poi.ooxml.schemas;
 
     // ─── Markdown 渲染 ──────────────────────────────────────
     requires org.commonmark;                    // CommonMark 解析器：Markdown → AST
@@ -101,6 +104,7 @@ module com.mordor.kelly {
     opens com.mordor.kelly.service       to javafx.fxml;
     opens com.mordor.kelly.common        to javafx.fxml;
     opens com.mordor.kelly.kelsy.service to com.fasterxml.jackson.databind; // Migration plan and report records
+    opens com.mordor.kelly.kelsy.document to com.fasterxml.jackson.databind;
     opens com.mordor.kelly.kelsy.config  to com.fasterxml.jackson.databind;  // Jackson 反射反序列化配置
     opens com.mordor.kelly.kelsy.provider to com.fasterxml.jackson.databind; // Jackson 反射反序列化提供者
 }
