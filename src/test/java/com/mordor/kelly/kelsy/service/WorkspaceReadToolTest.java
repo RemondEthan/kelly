@@ -34,6 +34,8 @@ class WorkspaceReadToolTest {
                     Map.of("path", "knowledge/note.md", "offset", 1, "limit", 1)));
             assertEquals("1|日记", call(tools, "memory_get", Map.of("path", "memory/diary.md")));
             assertTrue(call(tools, "list_files", Map.of()).contains("[DIR] knowledge"));
+            assertTrue(call(tools, "list_files", Map.of("path", "alice")).startsWith("NOT_FOUND:"));
+            assertTrue(call(tools, "read_file", Map.of("path", "alice/README.md")).startsWith("NOT_FOUND:"));
             assertNull(tools.getTool("grep_files"));
             assertNull(tools.getTool("glob_files"));
 

@@ -105,26 +105,11 @@ public class ChatPane extends StackPane {
 
         input.setDocumentSender(controller::sendDocument);
         controller.setOnIntakeTarget(input::showCardTarget);
+        input.setOnCancelCardTarget(() -> controller.selectIntake(null));
 
         // 聊天区域：消息列表居中
         chat = new BorderPane();
         chat.setCenter(new MessageListView(controller));
-        var candidates = new javafx.scene.layout.VBox(4);
-        chat.setBottom(candidates);
-        controller.setOnDocumentCandidates(batch -> {
-            candidates.getChildren().clear();
-            if (batch == null || batch.candidates().isEmpty()) {
-                return;
-            }
-            for (var candidate : batch.candidates()) {
-                var button = new javafx.scene.control.Button("使用 " + candidate.name());
-                button.setOnAction(event -> controller.confirmDocument(batch, candidate));
-                var reason = new javafx.scene.control.Label(candidate.importedAt() + " · " +
-                        String.join("  ", candidate.matches().stream().limit(3).toList()));
-                reason.setWrapText(true);
-                candidates.getChildren().add(new javafx.scene.layout.HBox(8, button, reason));
-            }
-        });
 
         // 组装 BorderPane 的各个区域
         header = new ChatHeader(state, controller, this, fontService);
@@ -217,6 +202,7 @@ public class ChatPane extends StackPane {
         // Kelsy 未启用或无知识库时，只显示聊天区域
         if (!controller.kelsyEnabled() || store == null) {
             controller.setOnCitationSources(null);controller.setOnCitationEvidence(null);
+            controller.setOnWorkbookSources(null);
             controller.setOnOpenKnowledge(null);
             controller.setOnRefreshKnowledge(null);
             knowledge = null;
@@ -229,6 +215,7 @@ public class ChatPane extends StackPane {
             knowledge = new KnowledgePane(store, controller.memoryWarnProperty());
             controller.setOnCitationSources(knowledge::setSources);
             controller.setOnCitationEvidence(knowledge::setEvidence);
+            controller.setOnWorkbookSources(sources -> knowledge.setWorkbookSources(sources, controller::workspaceDocuments));
             controller.setOnOpenKnowledge(knowledge::open);
             controller.setOnRefreshKnowledge(knowledge::refresh);
             // 启动待办提醒服务

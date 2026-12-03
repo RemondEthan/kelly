@@ -11,6 +11,8 @@ import reactor.core.scheduler.Schedulers;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.NotDirectoryException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
@@ -85,6 +87,10 @@ final class WorkspaceReadTool implements AgentTool {
             return ToolResultBlock.text(list ? list(resolved) : read(path, input));
         } catch (StorageException e) {
             return ToolResultBlock.text(e.code() + ": " + e.getMessage());
+        } catch (NoSuchFileException e) {
+            return ToolResultBlock.text("NOT_FOUND: Workspace directory not found. Use . to list the current user workspace root.");
+        } catch (NotDirectoryException e) {
+            return ToolResultBlock.text("INVALID_ARGUMENT: The workspace path is not a directory.");
         } catch (IOException e) {
             return ToolResultBlock.text("IO_ERROR: Could not list the workspace directory");
         } catch (IllegalArgumentException | ClassCastException e) {

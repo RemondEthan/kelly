@@ -24,6 +24,9 @@
 package com.mordor.kelly.kelsy.ui.knowledge;
 
 import com.mordor.kelly.common.Diagnostics;
+import com.mordor.kelly.kelsy.document.DocumentSelection;
+import com.mordor.kelly.kelsy.document.WorkspaceDocumentStore;
+import com.mordor.kelly.kelsy.ui.WorkbookSourcePreview;
 import com.mordor.kelly.kelsy.service.KnowledgeStore;
 import com.mordor.kelly.kelsy.ui.markdown.MarkdownRenderer;
 import com.mordor.kelly.kelsy.ui.markdown.MarkdownView;
@@ -36,6 +39,7 @@ import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.VBox;
 
 import java.util.List;
+import java.util.concurrent.Callable;
 
 /** 右侧知识库：本轮来源 + Markdown 预览。 */
 public final class KnowledgePane extends BorderPane {
@@ -54,6 +58,9 @@ public final class KnowledgePane extends BorderPane {
 
     /** 本轮引用的文件路径列表 */
     private List<String> sourcePaths = List.of();
+    private List<DocumentSelection.Source> workbookSources = List.of();
+    private DocumentSelection.Source currentWorkbookSource;
+    private Callable<WorkspaceDocumentStore> documents;
 
     /** 当前正在预览的文件路径 */
     private String currentPath;
@@ -114,8 +121,37 @@ public final class KnowledgePane extends BorderPane {
                         }));
             }
         }
+        for (var source : workbookSources) {
+            var link = new Hyperlink(source.sheet() + " · " + source.range());
+            link.getStyleClass().add("knowledge-source");
+            if (source.equals(currentWorkbookSource)) {
+                link.getStyleClass().add("knowledge-source-active");
+            }
+            link.setOnAction(event -> openWorkbookSource(source));
+            sources.getChildren().add(link);
+        }
         // 检查 MEMORY.md 大小，超过阈值时触发警告
         memoryWarn.set(store.memoryBytes() > KnowledgeStore.MEMORY_WARN_BYTES);
+    }
+
+    public void setWorkbookSources(List<DocumentSelection.Source> items, Callable<WorkspaceDocumentStore> documents) {
+        workbookSources = List.copyOf(items);
+        this.documents = documents;
+        if (workbookSources.isEmpty()) {
+            if (currentWorkbookSource != null) showEmpty();
+            setSources(sourcePaths);
+        } else {
+            openWorkbookSource(workbookSources.getFirst());
+        }
+    }
+
+    private void openWorkbookSource(DocumentSelection.Source source) {
+        openGeneration++;
+        currentPath = null;
+        currentWorkbookSource = source;
+        host.setContent(new WorkbookSourcePreview(documents, source));
+        host.setVvalue(0);
+        setSources(sourcePaths);
     }
 
     /**
@@ -139,6 +175,7 @@ public final class KnowledgePane extends BorderPane {
             showEmpty();
             return;
         }
+        currentWorkbookSource = null;
         currentPath = relativePath;
         var evidence=verified.get(relativePath);
         java.util.function.Supplier<KnowledgeStore.Read> readDocument=()->evidence==null?store.read(relativePath):store.read(relativePath,evidence.path(),evidence.hash(),evidence.version());
@@ -181,6 +218,7 @@ public final class KnowledgePane extends BorderPane {
     private void showEmpty() {
         openGeneration++;
         currentPath = null;
+        currentWorkbookSource = null;
         host.setContent(new Label("本轮没有引用原文"));
     }
 

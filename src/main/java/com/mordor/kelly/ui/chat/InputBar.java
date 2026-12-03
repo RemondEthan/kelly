@@ -96,16 +96,22 @@ public class InputBar extends VBox {
     private final HBox attachmentRow = new HBox(8);
     private final Button attach = new Button();
     private final Label cardTarget = new Label();
+    private final Button cancelCardTarget = new Button("退出补充");
+    private final HBox cardTargetRow = new HBox(8, cardTarget, cancelCardTarget);
     private BiFunction<Path, String, java.util.concurrent.CompletionStage<ChatController.SendResult>> documentSender;
 
     void setDocumentSender(BiFunction<Path, String, java.util.concurrent.CompletionStage<ChatController.SendResult>> sender) {
         documentSender = sender;
     }
 
+    void setOnCancelCardTarget(Runnable action) {
+        cancelCardTarget.setOnAction(event -> action.run());
+    }
+
     void showCardTarget(String name) {
-        cardTarget.setText(name == null ? "" : "正在补充 " + name);
-        cardTarget.setVisible(name != null);
-        cardTarget.setManaged(name != null);
+        cardTarget.setText(name == null ? "" : "正在补充 " + name + " · 请 @" + secretaryNickname.get());
+        cardTargetRow.setVisible(name != null);
+        cardTargetRow.setManaged(name != null);
         if (name != null) {
             textField.requestFocus();
         }
@@ -226,7 +232,7 @@ public class InputBar extends VBox {
         HBox editor = new HBox(6);
         editor.setAlignment(Pos.CENTER_LEFT);
         editor.getChildren().addAll(attach, textField, emoji, sendBtn, hint);
-        getChildren().addAll(draftRow, attachmentRow, cardTarget, editor);
+        getChildren().addAll(draftRow, attachmentRow, cardTargetRow, editor);
     }
 
     private void send(Function<String, ChatController.SendResult> onSend,

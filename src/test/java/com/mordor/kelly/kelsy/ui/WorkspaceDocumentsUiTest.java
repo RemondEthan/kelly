@@ -7,7 +7,7 @@ import javafx.application.Platform;
 import javafx.scene.control.Dialog;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListView;
-import javafx.scene.control.TextArea;
+import javafx.scene.control.TableView;
 import javafx.stage.Stage;
 import javafx.stage.Window;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
@@ -75,15 +75,20 @@ class WorkspaceDocumentsUiTest {
             var card = store.list().stream().filter(entry -> "回款".equals(
                     entry.structure().path("sheets").path(0).path("name").asText())).findFirst().orElseThrow();
             var version = new DocumentSelection.Version(card.documentId(), card.sha256());
-            var source = new DocumentSelection.Source(version, "回款", "A1:A2");
+            var source = new DocumentSelection.Source(version, "回款", "B2");
             fx(() -> {
                 WorkbookSourceDialog.open(owner, () -> store, source);
                 return null;
             });
             waitFor(() -> fxUnchecked(() -> Window.getWindows().stream().filter(Window::isShowing)
                     .filter(visible -> visible.getScene() != null)
-                    .flatMap(visible -> visible.getScene().getRoot().lookupAll(".text-area").stream())
-                    .map(TextArea.class::cast).anyMatch(view -> view.getText().contains("A2\t42"))));
+                    .flatMap(visible -> visible.getScene().getRoot().lookupAll(".table-view").stream())
+                    .map(node -> (TableView<?>) node)
+                    .anyMatch(view -> view.getItems().size() == 2 && view.getColumns().size() == 3
+                            && "金额".equals(view.getColumns().get(2).getCellData(0))
+                            && "2".equals(view.getColumns().getFirst().getCellData(1))
+                            && "".equals(view.getColumns().get(1).getCellData(1))
+                            && "42.00".equals(view.getColumns().get(2).getCellData(1)))));
             Path managed = user.resolve(".kelly-documents").resolve(card.documentId().toString()).resolve("original.xlsx");
             Files.writeString(managed, "changed");
             fx(() -> {
@@ -109,8 +114,14 @@ class WorkspaceDocumentsUiTest {
         Files.createDirectories(path.getParent());
         try (var workbook = new XSSFWorkbook(); var out = Files.newOutputStream(path)) {
             var sheet = workbook.createSheet(sheetName);
-            sheet.createRow(0).createCell(0).setCellValue("金额");
-            sheet.createRow(1).createCell(0).setCellValue(42);
+            var header = sheet.createRow(0);
+            header.createCell(0).setCellValue("项目");
+            header.createCell(1).setCellValue("金额");
+            var amount = sheet.createRow(1).createCell(1);
+            amount.setCellValue(42);
+            var style = workbook.createCellStyle();
+            style.setDataFormat(workbook.createDataFormat().getFormat("0.00"));
+            amount.setCellStyle(style);
             workbook.write(out);
         }
         return path;

@@ -10,10 +10,12 @@ import javafx.beans.property.SimpleStringProperty;
 import javafx.beans.property.StringProperty;
 
 import java.util.Map;
+import java.util.UUID;
 
 final class DocumentIntake {
     final ObjectProperty<WorkspaceDocumentStore.Card> card;
     final String question;
+    final String conversation = UUID.randomUUID().toString();
     final BooleanProperty needsDetails = new SimpleBooleanProperty(true);
     final BooleanProperty retry = new SimpleBooleanProperty();
     final BooleanProperty busy = new SimpleBooleanProperty();

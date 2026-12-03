@@ -8,7 +8,11 @@ public final class DocumentSelection {
     public record Version(UUID documentId, String sha256) {}
     public record Candidate(Version version, String name, String importedAt, List<String> matches) {}
     public record Batch(UUID id, List<Candidate> candidates) {}
-    public record Source(Version version, String sheet, String range) {}
+    public record Source(Version version, String sheet, String range, int headerRow) {
+        public Source(Version version, String sheet, String range) {
+            this(version, sheet, range, 0);
+        }
+    }
 
     private final boolean attached;
     private Batch pending;
@@ -55,6 +59,11 @@ public final class DocumentSelection {
 
     public synchronized Batch pending() {
         return pending;
+    }
+
+    public synchronized void discardPending() {
+        pending = null;
+        question = null;
     }
 
     public synchronized String confirm(WorkspaceDocumentStore store, UUID batchId, Version version) throws IOException {

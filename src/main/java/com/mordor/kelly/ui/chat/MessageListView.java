@@ -266,7 +266,7 @@ public class MessageListView extends ScrollPane {
         if (intake != null) {
             return new VBox(bubble, new DocumentIntakeCard(controller, intake));
         }
-        if (m.document() != null && controller.offlineMode()) {
+        if (m.document() != null) {
             var status = new javafx.scene.control.Label("正在加载文档资料…");
             var row = new VBox(bubble, status);
             controller.restoreDocumentIntake(m, restored ->

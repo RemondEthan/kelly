@@ -160,6 +160,7 @@ final class DocumentAgentTool implements AgentTool {
                         (String) input.get("groupColumn"), (String) input.get("sumColumn"),
                         Boolean.TRUE.equals(input.getOrDefault("descending", true)), integer(input, "limit", 20));
                 result.put("result", ExcelQuery.execute(sheet, request));
+                source = new DocumentSelection.Source(version, sheetName, range, request.headerRow());
                 result.put("criteria", request);
                 result.put("policy", "空白及不可转换的筛选值不匹配，空白、无效金额及缺少缓存的公式值不计入求和。");
             }

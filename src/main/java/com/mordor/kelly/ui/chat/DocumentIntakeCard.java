@@ -47,14 +47,15 @@ final class DocumentIntakeCard extends VBox {
 
         Button confirm = new Button("确认摘要");
         confirm.setOnAction(event -> controller.saveIntake(intake, Map.of("topic", intake.card.get().field("topic"))));
-        visibleWhen(confirm, intake.needsDetails);
+        var hasProposal = Bindings.createBooleanBinding(() -> !intake.proposed.get().isEmpty(), intake.proposed);
+        visibleWhen(confirm, intake.needsDetails.and(hasProposal.not()));
         Button edit = new Button("补充资料");
         edit.setOnAction(event -> controller.selectIntake(intake));
         Button skip = new Button("暂时跳过");
         skip.setOnAction(event -> controller.skipIntake(intake));
         visibleWhen(skip, intake.needsDetails);
         Button apply = new Button("保存补充");
-        visibleWhen(apply, Bindings.createBooleanBinding(() -> !intake.proposed.get().isEmpty(), intake.proposed));
+        visibleWhen(apply, hasProposal);
         apply.setOnAction(event -> controller.saveIntake(intake, intake.proposed.get()));
         Button retry = new Button("重试回答");
         visibleWhen(retry, intake.retry);

@@ -463,12 +463,13 @@ public class ChatController {
 
     private final DocumentSelection documents = new DocumentSelection();
     private final String personalSession = UUID.randomUUID().toString();
-    private Consumer<DocumentSelection.Batch> onDocumentCandidates = ignored -> {};
-    private final java.util.Map<String, List<DocumentSelection.Source>> documentSources = new java.util.LinkedHashMap<>();
+    private Consumer<List<DocumentSelection.Source>> onWorkbookSources = ignored -> {};
 
-    void setOnDocumentCandidates(Consumer<DocumentSelection.Batch> listener) {
-        onDocumentCandidates = listener;
+    void setOnWorkbookSources(Consumer<List<DocumentSelection.Source>> listener) {
+        onWorkbookSources = listener == null ? ignored -> {} : listener;
     }
+
+    private final java.util.Map<String, List<DocumentSelection.Source>> documentSources = new java.util.LinkedHashMap<>();
 
     List<DocumentSelection.Source> documentSources(String messageId) {
         return documentSources.getOrDefault(messageId, List.of());
@@ -476,14 +477,14 @@ public class ChatController {
 
     WorkspaceDocumentStore workspaceDocuments() throws java.io.IOException {
         var store = knowledgeStore();
-        if (store == null || !offline()) {
-            throw new java.io.IOException("请在个人 Kelsy 对话中打开工作区文档");
+        if (store == null) {
+            throw new IOException("Kelsy 工作区不可用");
         }
         return new WorkspaceDocumentStore(store.workspace(), List.of(new XlsxFormatHandler()));
     }
 
-    void confirmDocument(DocumentSelection.Batch batch, DocumentSelection.Candidate candidate) {
-        if (!offline() || !settings.enabled(imCode)) {
+    private void confirmDocument(DocumentSelection.Batch batch, DocumentSelection.Candidate candidate) {
+        if (!settings.enabled(imCode)) {
             return;
         }
         if (!kelsyBusy.compareAndSet(false, true)) {
@@ -504,7 +505,6 @@ public class ChatController {
             if (error != null) {
                 addSystem(rootMessage(error));
             } else {
-                onDocumentCandidates.accept(null);
                 addSystem("已确认文件 " + candidate.name());
                 if (question != null && !question.isBlank()) {
                     startAsk("用户已确认使用「" + candidate.name() + "」。请处理这条原问题中的表内请求，无需再次查找相同文件。\n" + question);
@@ -515,15 +515,29 @@ public class ChatController {
 
     private boolean confirmDocumentText(String message) {
         var batch = documents.pending();
-        if (!offline() || !settings.enabled(imCode) || batch == null || kelsyBusy.get()) {
+        if (batch == null || batch.candidates().isEmpty()) {
             return false;
         }
         String value = KelsyMention.strip(message, settings.nickname(imCode)).strip();
-        if (!value.startsWith("用") && !value.startsWith("选择") && !value.startsWith("确认")) {
+        if (value.equals("取消选择")) {
+            addSelf(message);
+            documents.discardPending();
+            persistAssistant("已取消文件选择。");
+            return true;
+        }
+        if (!value.matches("^(使用|选择|确认使用|确认|用).+")) {
             return false;
         }
-        String target = value.replaceFirst("^(使用|用|选择|确认使用|确认)\\s*", "").strip();
-        var choices = batch.candidates().stream().filter(candidate ->
+        String target = value.replaceFirst("^(使用|选择|确认使用|确认|用)\\s*", "").strip();
+        var candidates = batch.candidates();
+        for (int index = 0; index < candidates.size(); index++) {
+            if (target.equals(Integer.toString(index + 1))) {
+                addSelf(message);
+                confirmDocument(batch, candidates.get(index));
+                return true;
+            }
+        }
+        var choices = candidates.stream().filter(candidate ->
                 candidate.name().equalsIgnoreCase(target)
                 || candidate.name().replaceFirst("(?i)\\.xlsx$", "").equalsIgnoreCase(target)).toList();
         if (choices.size() == 1) {
@@ -531,7 +545,30 @@ public class ChatController {
             confirmDocument(batch, choices.getFirst());
             return true;
         }
+        if (choices.size() > 1 || target.matches("[0-9]+")) {
+            addSelf(message);
+            persistAssistant(documentConfirmationPrompt(batch));
+            return true;
+        }
         return false;
+    }
+
+    private String documentConfirmationPrompt(DocumentSelection.Batch batch) {
+        var prompt = new StringBuilder("你想用哪份文件回答刚才的问题？\n");
+        for (int index = 0; index < batch.candidates().size(); index++) {
+            var candidate = batch.candidates().get(index);
+            prompt.append("\n- ").append(index + 1).append(" · ").append(candidate.name())
+                    .append(" · ").append(candidate.importedAt());
+            if (!candidate.matches().isEmpty()) {
+                prompt.append(" · ").append(String.join("、", candidate.matches().stream().limit(3).toList()));
+            }
+        }
+        String mention = "@" + settings.nickname(imCode);
+        prompt.append("\n\n请回复「").append(mention).append(" 使用 1」");
+        if (batch.candidates().size() > 1) {
+            prompt.append("或其他候选对应的编号");
+        }
+        return prompt.append("。也可以回复「").append(mention).append(" 取消选择」。").toString();
     }
 
     private final Map<String, DocumentIntake> intakes = new LinkedHashMap<>();
@@ -547,7 +584,7 @@ public class ChatController {
     }
 
     void restoreDocumentIntake(Message message, Consumer<DocumentIntake> ready, Consumer<String> failed) {
-        if (!offline() || message.document() == null) return;
+        if (message.document() == null) return;
         var reference = message.document();
         CompletableFuture.supplyAsync(() -> {
             try {
@@ -576,9 +613,6 @@ public class ChatController {
     CompletionStage<SendResult> sendDocument(Path file, String text) {
         if (!KelsyMention.isMention(text, settings.nickname(imCode))) {
             return CompletableFuture.completedFuture(SendResult.reject("聊天文件传输暂未开放"));
-        }
-        if (!offline()) {
-            return CompletableFuture.completedFuture(SendResult.reject("请在个人 Kelsy 对话中发送文档"));
         }
         if (!settings.enabled(imCode) || runtime == null || !runtime.hasApiKey()) {
             return CompletableFuture.completedFuture(SendResult.reject("请先启用并配置 Kelsy"));
@@ -610,7 +644,6 @@ public class ChatController {
             addMessage(message);
             selectIntake(null);
             documents.selectImported(intake.version());
-            onDocumentCandidates.accept(null);
             completion.complete(SendResult.ok());
             if (!question.isBlank()) {
                 askIntake(intake);
@@ -702,7 +735,6 @@ public class ChatController {
     private record CardSave(WorkspaceDocumentStore.Card card, boolean applied) {}
 
     private boolean handleIntakeDetails(String content) {
-        if (!offline() || !settings.enabled(imCode)) return false;
         String text = KelsyMention.strip(content, settings.nickname(imCode));
         boolean explicit = text.matches("(?s)^(?:(?:这份文件|这份表|这张表)\\s*)?(叫|主题[是为：:]|用途[是为：:]|用于|主要记录|适用范围[是为：:]|清空).+");
         if (intakeTarget == null && !explicit) return false;
@@ -722,7 +754,7 @@ public class ChatController {
             return true;
         }
         addSelf(content);
-        proposeIntakeDetails(target, text, !explicit && KelsyMention.isMention(content, settings.nickname(imCode)));
+        proposeIntakeDetails(target, text, !explicit);
         return true;
     }
 
@@ -745,20 +777,21 @@ public class ChatController {
             }
             if (fields.isEmpty()) {
                 target.feedback.set("未识别到明确的资料字段，请补充主题或用途");
-                if (allowQuestion) startAsk(text);
+                if (allowQuestion) {
+                    if (offline()) startAsk(text);
+                    else startAsk(text, target);
+                }
                 return;
             }
             target.proposed.set(fields);
-            target.feedback.set("请核对并保存补充内容");
+            target.feedback.set("请在文档卡片上核对并点击「保存补充」");
+            if (intakeTarget == target) selectIntake(null);
         }));
     }
 
     public SendResult send(String content) {
         if (content == null || content.isBlank()) {
             return SendResult.reject(null);
-        }
-        if (handleIntakeDetails(content) || confirmDocumentText(content)) {
-            return SendResult.ok();
         }
         boolean enabled = settings.enabled(imCode);
         boolean configured = enabled && runtime != null && runtime.hasApiKey();
@@ -788,6 +821,9 @@ public class ChatController {
                 yield SendResult.ok();
             }
             case ASK -> {
+                if (confirmDocumentText(content) || handleIntakeDetails(content)) {
+                    yield SendResult.ok();
+                }
                 addSelf(content);
                 startAsk(route.outgoing());
                 yield SendResult.ok();
@@ -907,7 +943,10 @@ public class ChatController {
     }
 
     private void startAsk(String outgoing, DocumentIntake intake) {
+        documents.discardPending();
+        if (intakeTarget != null) selectIntake(null);
         citations.beginAsk();
+        onWorkbookSources.accept(List.of());
         onCitationEvidence.accept(List.of());onCitationSources.accept(List.of());knowledgeVisible.set(false);onOpenKnowledge.accept(null);
         kelsyBusy.set(true);
         AssistantService assistant = runtime.ensureAssistant();
@@ -935,19 +974,24 @@ public class ChatController {
     private void sendGroundedAsk(String outgoing, AssistantService assistant, AskGrounding grounding, DocumentIntake intake) {
         AssistantMessage reply = AssistantMessage.streaming(Sender.ASSISTANT);
         liveAssistant.set(reply);
-        String conversation = offline() ? personalSession : UUID.nameUUIDFromBytes(("shared:" + imCode)
-                .getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+        String conversation = !offline() && intake != null ? intake.conversation : personalSession;
         String prompt = intake == null ? grounding.messageForModel()
                 : "本轮已指定附件。请使用 describe_document、read_excel_range 或 query_excel 读取它，不要搜索其他文件。\n" + outgoing;
-        var selection = intake == null ? (offline() ? documents : null) : DocumentSelection.forAttachment(intake.version());
+        var selection = intake == null ? documents : DocumentSelection.forAttachment(intake.version());
         assistant.chat(prompt, conversation, outgoing, selection,
                 new AssistantService.ReplyHandler() {
             private final java.util.Set<DocumentSelection.Source> verifiedSources = new java.util.LinkedHashSet<>();
 
+            private DocumentSelection.Batch offeredDocuments;
+
             @Override public void onDocumentCandidates(DocumentSelection.Batch batch) {
                 onFx(() -> {
                     if (!controllerClosed) {
-                        onDocumentCandidates.accept(batch);
+                        offeredDocuments = batch.candidates().isEmpty() ? null : batch;
+                        if (offeredDocuments != null) {
+                            pendingText.setLength(0);
+                            reply.contentProperty().set("");
+                        }
                     }
                 });
             }
@@ -998,7 +1042,9 @@ public class ChatController {
 
             @Override
             public void onTextDelta(String delta) {
-                onFx(() -> appendDelta(pendingText, delta));
+                onFx(() -> {
+                    if (offeredDocuments == null) appendDelta(pendingText, delta);
+                });
             }
 
             @Override
@@ -1081,7 +1127,9 @@ public class ChatController {
                     if (controllerClosed) return;
                     reply.finish();
                     liveAssistant.set(null);
-                    persistAssistant(reply.content(), List.copyOf(verifiedSources));
+                    var workbookSources = List.copyOf(verifiedSources);
+                    persistAssistant(offeredDocuments == null ? reply.content()
+                            : documentConfirmationPrompt(offeredDocuments), workbookSources);
                     kelsyBusy.set(false);
                     citations.finishTools();
                     boolean retrieved = citations.commitIfRetrieved();
@@ -1092,6 +1140,10 @@ public class ChatController {
                         onCitationEvidence.accept(citations.evidence());
                         onCitationSources.accept(citations.shown());
                         openKnowledge(citations.evidencePath());
+                    }
+                    if (!workbookSources.isEmpty()) {
+                        knowledgeVisible.set(true);
+                        onWorkbookSources.accept(workbookSources);
                     }
                     applyDeferredTodosIfNeeded(retrieved);
                     refreshKnowledge();
@@ -1105,6 +1157,7 @@ public class ChatController {
                     flush();
                     if (controllerClosed) return;
                     if (intake != null) intake.retry.set(true);
+                    documents.discardPending();
                     reply.append("\n[出错] " + rootMessage(error));
                     reply.finish();
                     liveAssistant.set(null);
@@ -1298,6 +1351,7 @@ public class ChatController {
 
     private void showFind(List<KnowledgeStore.Hit> hits,String status) {
         citations.beginAsk();onCitationEvidence.accept(List.of());
+        onWorkbookSources.accept(List.of());
         citations.addPaths(hits.stream().map(KnowledgeStore.Hit::relativePath).toList());
         if (citations.commitIfRetrieved()) {
             knowledgeVisible.set(true);

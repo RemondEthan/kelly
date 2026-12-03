@@ -4,6 +4,7 @@ import com.mordor.kelly.kelsy.KelsyPaths;
 import com.mordor.kelly.kelsy.KelsyRoomSettings;
 import com.mordor.kelly.kelsy.KelsyRoomSettingsTest.MemoryPrefs;
 import com.mordor.kelly.kelsy.KelsyRuntime;
+import com.mordor.kelly.kelsy.document.DocumentSelection;
 import com.mordor.kelly.kelsy.service.AssistantService;
 import com.mordor.kelly.kelsy.todo.ReminderBatch;
 import com.mordor.kelly.kelsy.todo.ReminderSlot;
@@ -41,6 +42,7 @@ class ChatControllerKelsyTest {
 
     private ChatHistory history;
     private KelsyRuntime runtime;
+    private DocumentSelection turnDocuments;
 
     @AfterEach
     void tearDown() throws Exception {
@@ -54,10 +56,19 @@ class ChatControllerKelsyTest {
     }
 
     @Test
-    void routesAttachmentOnlyToMentionedPersonalKelsyAndPersistsItsVersion() throws Exception {
+    void routesAttachmentOnlyToMentionedKelsyAndPersistsItsVersion() throws Exception {
+        routesAttachmentOnlyToMentionedKelsyAndPersistsItsVersion(true);
+    }
+
+    @Test
+    void importsOnlineAttachmentLocallyAndPersistsItsVersion() throws Exception {
+        routesAttachmentOnlyToMentionedKelsyAndPersistsItsVersion(false);
+    }
+
+    private void routesAttachmentOnlyToMentionedKelsyAndPersistsItsVersion(boolean offline) throws Exception {
         var peer = new ArrayList<String>();
         var asked = new java.util.concurrent.CopyOnWriteArrayList<String>();
-        var controller = controller(peer, asked, true, true, true, (text, reply) -> reply.onComplete());
+        var controller = controller(peer, asked, true, true, offline, (text, reply) -> reply.onComplete());
         controller.enableKelsy("", "Ada");
         Path path = tmp.resolve("report.xlsx");
         try (var workbook = new org.apache.poi.xssf.usermodel.XSSFWorkbook(); var out = Files.newOutputStream(path)) {
@@ -76,12 +87,24 @@ class ChatControllerKelsyTest {
         assertEquals(message.document(), restored.document());
         var intake = controller.documentIntake(message.id());
         var update = java.util.Map.of("topic", "华东到账", "aliases", "月结对账");
+        var targetNames = new ArrayList<String>();
+        controller.setOnIntakeTarget(targetNames::add);
+        controller.selectIntake(intake);
+        assertEquals("report.xlsx", targetNames.getLast());
+        String details = "这份表叫华东到账，用于月结对账";
+        assertEquals(!offline, controller.send(details).accepted());
+        assertEquals("report.xlsx", targetNames.getLast());
+        assertTrue(intake.proposed.get().isEmpty());
+        assertTrue(controller.send("@Ada " + details).accepted());
+        assertNull(targetNames.getLast());
+        assertEquals(update, intake.proposed.get());
+        assertEquals(offline ? List.of() : List.of(details), peer);
         var store = controller.workspaceDocuments();
         var card = store.card(message.document().documentId());
         store.updateCard(card.documentId(), card.revision(), java.util.Map.of("scope", "华东直营"));
         controller.saveIntake(intake, update);
         long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-        while (intake.proposed.get().isEmpty() && System.nanoTime() < until) {
+        while (intake.card.get().revision() != 2 && System.nanoTime() < until) {
             drainFx();
             Thread.sleep(25);
         }
@@ -106,9 +129,30 @@ class ChatControllerKelsyTest {
 
     @Test
     void attachmentQuestionCanRetryWithoutImportingAgain() throws Exception {
+        attachmentQuestionCanRetryWithoutImportingAgain(true);
+    }
+
+    @Test
+    void onlineAttachmentQuestionCanRetryWithoutSendingToPeer() throws Exception {
+        attachmentQuestionCanRetryWithoutImportingAgain(false);
+    }
+
+    private void attachmentQuestionCanRetryWithoutImportingAgain(boolean offline) throws Exception {
+        var peer = new ArrayList<String>();
         var asked = new java.util.concurrent.CopyOnWriteArrayList<String>();
-        var controller = controller(new ArrayList<>(), asked, true, true, true,
-                (text, reply) -> reply.onError(new IllegalStateException("test failure")));
+        var source = new java.util.concurrent.atomic.AtomicReference<DocumentSelection.Source>();
+        var shown = new java.util.concurrent.CompletableFuture<List<DocumentSelection.Source>>();
+        var controller = controller(peer, asked, true, true, offline,
+                (text, reply) -> {
+                    if (asked.size() == 1) {
+                        reply.onError(new IllegalStateException("test failure"));
+                    } else {
+                        reply.onDocumentSource(source.get());
+                        reply.onDocumentSource(source.get());
+                        reply.onTextDelta("计算结果");
+                        reply.onComplete();
+                    }
+                });
         Path path = tmp.resolve("retry.xlsx");
         try (var workbook = new org.apache.poi.xssf.usermodel.XSSFWorkbook(); var out = Files.newOutputStream(path)) {
             workbook.createSheet("回款").createRow(0).createCell(0).setCellValue("金额");
@@ -123,15 +167,69 @@ class ChatControllerKelsyTest {
             Thread.sleep(20);
         }
         assertTrue(intake.retry.get());
+        source.set(new DocumentSelection.Source(intake.version(), "回款", "A1"));
+        controller.setOnWorkbookSources(sources -> {
+            if (!sources.isEmpty()) shown.complete(sources);
+        });
         controller.askIntake(intake);
         until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-        while (asked.size() < 2 && System.nanoTime() < until) {
+        while (controller.getMessages().stream().noneMatch(m -> m.content().equals("计算结果"))
+                && System.nanoTime() < until) {
             drainFx();
             Thread.sleep(20);
         }
         assertEquals(2, asked.size());
+        assertEquals(List.of(source.get()), shown.get(5, TimeUnit.SECONDS));
+        assertTrue(controller.knowledgeVisibleProperty().get());
+        assertTrue(controller.getMessages().stream().anyMatch(m -> m.content().equals("计算结果")));
+        assertTrue(peer.isEmpty());
         assertTrue(asked.stream().allMatch(question -> question.contains("本轮已指定附件")));
         assertEquals(1, controller.workspaceDocuments().list().size());
+    }
+
+    @Test
+    void onlineMentionCanFindConfirmAndReadWorkspaceDocumentLocally() throws Exception {
+        var peer = new ArrayList<String>();
+        var asked = new ArrayList<String>();
+        var candidates = new java.util.concurrent.atomic.AtomicReference<List<DocumentSelection.Candidate>>();
+        var shown = new java.util.concurrent.CompletableFuture<List<DocumentSelection.Source>>();
+        var controller = controller(peer, asked, true, true, false, (text, reply) -> {
+            if (turnDocuments.confirmed() == null) {
+                reply.onDocumentCandidates(turnDocuments.offer(candidates.get(), "统计回款"));
+            } else {
+                reply.onDocumentSource(new DocumentSelection.Source(turnDocuments.confirmed(), "回款", "A1"));
+            }
+            reply.onComplete();
+        });
+        Path path = tmp.resolve("回款.xlsx");
+        try (var workbook = new org.apache.poi.xssf.usermodel.XSSFWorkbook(); var out = Files.newOutputStream(path)) {
+            workbook.createSheet("回款").createRow(0).createCell(0).setCellValue("金额");
+            workbook.write(out);
+        }
+        var card = controller.workspaceDocuments().importDocument(path);
+        var version = new DocumentSelection.Version(card.documentId(), card.sha256());
+        var other = controller.workspaceDocuments().importDocument(path);
+        candidates.set(List.of(
+                new DocumentSelection.Candidate(new DocumentSelection.Version(other.documentId(), other.sha256()),
+                        other.originalName(), other.importedAt(), List.of("旧表候选")),
+                new DocumentSelection.Candidate(version, card.originalName(), card.importedAt(), List.of("目标表候选"))));
+        controller.setOnWorkbookSources(sources -> {
+            if (!sources.isEmpty()) shown.complete(sources);
+        });
+
+        assertTrue(controller.send("@tars 统计回款").accepted());
+        assertNull(turnDocuments.confirmed());
+        assertFalse(shown.isDone());
+        assertTrue(controller.getMessages().stream().anyMatch(message -> message.sender() == Sender.ASSISTANT
+                && message.content().contains("2 · 回款.xlsx") && message.content().contains("@tars 使用 1")));
+        assertTrue(controller.send("使用 2").accepted());
+        assertEquals(List.of("使用 2"), peer);
+        assertNull(turnDocuments.confirmed());
+        assertTrue(controller.send("@tars 使用 回款.xlsx").accepted());
+        assertNull(turnDocuments.confirmed());
+        assertTrue(controller.send("@tars 使用 2").accepted());
+        assertEquals(List.of(new DocumentSelection.Source(version, "回款", "A1")), shown.get(5, TimeUnit.SECONDS));
+        assertEquals(List.of("使用 2"), peer);
     }
 
     @Test
@@ -458,6 +556,19 @@ class ChatControllerKelsyTest {
             settings.enable(thatImCode, "", RoomMember.SECRETARY_NAME);
         }
         AssistantService fake = new AssistantService() {
+            @Override
+            public java.util.concurrent.CompletionStage<java.util.Map<String, String>> proposeDocumentDetails(String text) {
+                return java.util.concurrent.CompletableFuture.completedFuture(
+                        java.util.Map.of("topic", "华东到账", "aliases", "月结对账"));
+            }
+
+            @Override
+            public void chat(String text, String conversation, String question, DocumentSelection selection,
+                             ReplyHandler handler) {
+                turnDocuments = selection;
+                chat(text, handler);
+            }
+
             @Override
             public void chat(String text, ReplyHandler handler) {
                 asked.add(text);
